@@ -31,7 +31,8 @@ QUESTION, ANSWER, EXPLANATION, CONFIRM = range(4)
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🐥 Привет! Я Лерри!\n\n"
-        "Чтобы создать новый вопрос, напиши /new"
+        "/new — создать вопрос\n"
+        "/stats — посмотреть статистику голосования"
     )
 
 
@@ -47,8 +48,7 @@ async def new_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def get_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["question"] = update.message.text.strip()
     await update.message.reply_text(
-        "Какой правильный ответ?\n\n"
-        "Напиши: Верю или Не верю."
+        "Какой правильный ответ?\n\nНапиши: Верю или Не верю."
     )
     return ANSWER
 
@@ -120,11 +120,11 @@ async def confirm_publish(
 
     keyboard = [[
         InlineKeyboardButton(
-            "Верю ❤️ — 0",
+            "Верю ❤️",
             callback_data="vote:yes"
         ),
         InlineKeyboardButton(
-            "Не верю 🤔 — 0",
+            "Не верю 🤔",
             callback_data="vote:no"
         ),
     ]]
@@ -139,6 +139,7 @@ async def confirm_publish(
         key = (sent_message.chat.id, sent_message.message_id)
 
         context.bot_data.setdefault("posts", {})[key] = {
+            "question": context.user_data["question"],
             "answer": context.user_data["answer"],
             "explanation": context.user_data["explanation"],
             "votes": {},
@@ -199,24 +200,6 @@ async def handle_vote(
     else:
         post["no_count"] += 1
 
-    keyboard = [[
-        InlineKeyboardButton(
-            f"Верю ❤️ — {post['yes_count']}",
-            callback_data="vote:yes"
-        ),
-        InlineKeyboardButton(
-            f"Не верю 🤔 — {post['no_count']}",
-            callback_data="vote:no"
-        ),
-    ]]
-
-    try:
-        await query.edit_message_reply_markup(
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
-    except Exception:
-        logging.exception("Не удалось обновить кнопки голосования")
-
     user_answer = "верю" if vote == "yes" else "не верю"
 
     if user_answer == post["answer"]:
@@ -227,12 +210,43 @@ async def handle_vote(
     message = (
         f"{result}\n\n"
         f"Правильный ответ: {post['answer'].capitalize()}\n\n"
-        f"{post['explanation']}\n\n"
-        f"Всего голосов: "
-        f"{post['yes_count'] + post['no_count']}"
+        f"{post['explanation']}"
     )
 
     await query.answer(message[:195], show_alert=True)
+
+
+async def show_stats(
+    update: Update,
+    context: ContextTypes.DEFAULT_TYPE
+):
+    if update.effective_chat.type != "private":
+        await update.message.reply_text(
+            "🐥 Статистику можно посмотреть в личном чате с Лерри."
+        )
+        return
+
+    posts = context.bot_data.get("posts", {})
+
+    if not posts:
+        await update.message.reply_text(
+            "🐥 Пока нет опубликованных вопросов."
+        )
+        return
+
+    total_yes = sum(p["yes_count"] for p in posts.values())
+    total_no = sum(p["no_count"] for p in posts.values())
+    total_votes = total_yes + total_no
+
+    result = (
+        "🐥 СТАТИСТИКА ЛЕРРИ\n\n"
+        f"Опубликовано вопросов: {len(posts)}\n\n"
+        f"Верю ❤️: {total_yes}\n"
+        f"Не верю 🤔: {total_no}\n\n"
+        f"Всего голосов: {total_votes}"
+    )
+
+    await update.message.reply_text(result)
 
 
 async def cancel(
@@ -240,9 +254,7 @@ async def cancel(
     context: ContextTypes.DEFAULT_TYPE
 ):
     context.user_data.clear()
-    await update.message.reply_text(
-        "Создание вопроса отменено."
-    )
+    await update.message.reply_text("Создание вопроса отменено.")
     return ConversationHandler.END
 
 
@@ -288,6 +300,7 @@ def main():
     )
 
     app.add_handler(CommandHandler("start", start))
+    app.add_handler(CommandHandler("stats", show_stats))
     app.add_handler(conversation)
     app.add_handler(
         CallbackQueryHandler(
