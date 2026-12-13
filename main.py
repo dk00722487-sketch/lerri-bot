@@ -31,8 +31,7 @@ QUESTION, ANSWER, EXPLANATION, CONFIRM = range(4)
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🐥 Привет! Я Лерри!\n\n"
-        "Чтобы создать новый вопрос для канала, "
-        "напиши команду /new"
+        "Чтобы создать новый вопрос, напиши /new"
     )
 
 
@@ -47,7 +46,6 @@ async def new_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def get_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["question"] = update.message.text.strip()
-
     await update.message.reply_text(
         "Какой правильный ответ?\n\n"
         "Напиши: Верю или Не верю."
@@ -65,7 +63,6 @@ async def get_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
         return ANSWER
 
     context.user_data["answer"] = answer
-
     await update.message.reply_text(
         "Теперь напиши объяснение правильного ответа."
     )
@@ -81,28 +78,26 @@ async def get_explanation(
     preview = (
         "🐥 ПРЕДПРОСМОТР\n\n"
         f"{context.user_data['question']}\n\n"
-        f"Правильный ответ: {context.user_data['answer'].capitalize()}\n\n"
+        f"Правильный ответ: "
+        f"{context.user_data['answer'].capitalize()}\n\n"
         f"{context.user_data['explanation']}"
     )
 
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "📢 Опубликовать",
-                callback_data="confirm:publish"
-            ),
-            InlineKeyboardButton(
-                "❌ Отмена",
-                callback_data="confirm:cancel"
-            ),
-        ]
-    ]
+    keyboard = [[
+        InlineKeyboardButton(
+            "📢 Опубликовать",
+            callback_data="confirm:publish"
+        ),
+        InlineKeyboardButton(
+            "❌ Отмена",
+            callback_data="confirm:cancel"
+        ),
+    ]]
 
     await update.message.reply_text(
         preview,
         reply_markup=InlineKeyboardMarkup(keyboard)
     )
-
     return CONFIRM
 
 
@@ -118,29 +113,21 @@ async def confirm_publish(
         context.user_data.clear()
         return ConversationHandler.END
 
-    if not CHANNEL_ID:
-        await query.edit_message_text(
-            "Ошибка: не найден CHANNEL_ID."
-        )
-        return ConversationHandler.END
-
     question_text = (
         "🐥 Верю — Не верю?\n\n"
         f"{context.user_data['question']}"
     )
 
-    keyboard = [
-        [
-            InlineKeyboardButton(
-                "Верю ❤️",
-                callback_data="vote:yes"
-            ),
-            InlineKeyboardButton(
-                "Не верю 🤔",
-                callback_data="vote:no"
-            ),
-        ]
-    ]
+    keyboard = [[
+        InlineKeyboardButton(
+            "Верю ❤️ — 0",
+            callback_data="vote:yes"
+        ),
+        InlineKeyboardButton(
+            "Не верю 🤔 — 0",
+            callback_data="vote:no"
+        ),
+    ]]
 
     try:
         sent_message = await context.bot.send_message(
@@ -154,7 +141,9 @@ async def confirm_publish(
         context.bot_data.setdefault("posts", {})[key] = {
             "answer": context.user_data["answer"],
             "explanation": context.user_data["explanation"],
-            "votes": set(),
+            "votes": {},
+            "yes_count": 0,
+            "no_count": 0,
         }
 
         await query.edit_message_text(
@@ -202,27 +191,48 @@ async def handle_vote(
         )
         return
 
-    post["votes"].add(user_id)
+    vote = "yes" if query.data == "vote:yes" else "no"
+    post["votes"][user_id] = vote
 
-    user_answer = "верю" if query.data == "vote:yes" else "не верю"
+    if vote == "yes":
+        post["yes_count"] += 1
+    else:
+        post["no_count"] += 1
+
+    keyboard = [[
+        InlineKeyboardButton(
+            f"Верю ❤️ — {post['yes_count']}",
+            callback_data="vote:yes"
+        ),
+        InlineKeyboardButton(
+            f"Не верю 🤔 — {post['no_count']}",
+            callback_data="vote:no"
+        ),
+    ]]
+
+    try:
+        await query.edit_message_reply_markup(
+            reply_markup=InlineKeyboardMarkup(keyboard)
+        )
+    except Exception:
+        logging.exception("Не удалось обновить кнопки голосования")
+
+    user_answer = "верю" if vote == "yes" else "не верю"
 
     if user_answer == post["answer"]:
         result = "🎉 Правильно! Ты угадал!"
     else:
         result = "🙂 На этот раз не угадал!"
 
-    explanation = post["explanation"]
-
     message = (
         f"{result}\n\n"
         f"Правильный ответ: {post['answer'].capitalize()}\n\n"
-        f"{explanation}"
+        f"{post['explanation']}\n\n"
+        f"Всего голосов: "
+        f"{post['yes_count'] + post['no_count']}"
     )
 
-    await query.answer(
-        message[:195],
-        show_alert=True
-    )
+    await query.answer(message[:195], show_alert=True)
 
 
 async def cancel(
@@ -230,7 +240,9 @@ async def cancel(
     context: ContextTypes.DEFAULT_TYPE
 ):
     context.user_data.clear()
-    await update.message.reply_text("Создание вопроса отменено.")
+    await update.message.reply_text(
+        "Создание вопроса отменено."
+    )
     return ConversationHandler.END
 
 
@@ -244,9 +256,7 @@ def main():
     app = Application.builder().token(TOKEN).build()
 
     conversation = ConversationHandler(
-        entry_points=[
-            CommandHandler("new", new_question)
-        ],
+        entry_points=[CommandHandler("new", new_question)],
         states={
             QUESTION: [
                 MessageHandler(
@@ -273,9 +283,7 @@ def main():
                 )
             ],
         },
-        fallbacks=[
-            CommandHandler("cancel", cancel)
-        ],
+        fallbacks=[CommandHandler("cancel", cancel)],
         allow_reentry=True,
     )
 
@@ -294,4 +302,3 @@ def main():
 
 if __name__ == "__main__":
     main()
-
