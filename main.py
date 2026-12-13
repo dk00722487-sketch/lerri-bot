@@ -27,17 +27,22 @@ CHANNEL_ID = os.getenv("CHANNEL_ID")
 
 QUESTION, ANSWER, EXPLANATION, CONFIRM = range(4)
 
+# Данные голосований хранятся во время работы бота.
+polls = {}
+
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
     await update.message.reply_text(
         "🐥 Привет! Я Лерри!\n\n"
-        "/new — создать вопрос\n"
-        "/stats — посмотреть статистику голосования"
+        "Добро пожаловать в игру «Верю — Не верю?»\n\n"
+        "/new — создать новый вопрос\n"
+        "/stats — посмотреть статистику"
     )
 
 
 async def new_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data.clear()
+
     await update.message.reply_text(
         "🐥 Давай подготовим новый вопрос!\n\n"
         "Напиши вопрос для игры «Верю — Не верю?»"
@@ -47,14 +52,16 @@ async def new_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def get_question(update: Update, context: ContextTypes.DEFAULT_TYPE):
     context.user_data["question"] = update.message.text.strip()
+
     await update.message.reply_text(
-        "Какой правильный ответ?\n\nНапиши: Верю или Не верю."
+        "Какой правильный ответ?\n\n"
+        "Напиши: Верю или Не верю."
     )
     return ANSWER
 
 
 async def get_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    answer = update.message.text.strip().lower().replace("ё", "е")
+    answer = update.message.text.strip().casefold().replace("ё", "е")
 
     if answer not in ("верю", "не верю"):
         await update.message.reply_text(
@@ -62,7 +69,10 @@ async def get_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
         )
         return ANSWER
 
-    context.user_data["answer"] = answer
+    context.user_data["answer"] = (
+        "Верю" if answer == "верю" else "Не верю"
+    )
+
     await update.message.reply_text(
         "Теперь напиши объяснение правильного ответа."
     )
@@ -71,39 +81,39 @@ async def get_answer(update: Update, context: ContextTypes.DEFAULT_TYPE):
 
 async def get_explanation(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
     context.user_data["explanation"] = update.message.text.strip()
 
     preview = (
         "🐥 ПРЕДПРОСМОТР\n\n"
         f"{context.user_data['question']}\n\n"
-        f"Правильный ответ: "
-        f"{context.user_data['answer'].capitalize()}\n\n"
+        f"Правильный ответ: {context.user_data['answer']}\n\n"
         f"{context.user_data['explanation']}"
     )
 
     keyboard = [[
         InlineKeyboardButton(
-            "📢 Опубликовать",
-            callback_data="confirm:publish"
+            "Опубликовать",
+            callback_data="confirm:publish",
         ),
         InlineKeyboardButton(
-            "❌ Отмена",
-            callback_data="confirm:cancel"
+            "Отмена",
+            callback_data="confirm:cancel",
         ),
     ]]
 
     await update.message.reply_text(
         preview,
-        reply_markup=InlineKeyboardMarkup(keyboard)
+        reply_markup=InlineKeyboardMarkup(keyboard),
     )
+
     return CONFIRM
 
 
 async def confirm_publish(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
     query = update.callback_query
     await query.answer()
@@ -114,204 +124,192 @@ async def confirm_publish(
         return ConversationHandler.END
 
     question_text = (
-        "🐥 Верю — Не верю?\n\n"
-        f"{context.user_data['question']}"
+        "🐥 Лерри спрашивает!\n\n"
+        + context.user_data["question"]
     )
 
     keyboard = [[
         InlineKeyboardButton(
-            "Верю ❤️",
-            callback_data="vote:yes"
+            "❤️ Верю",
+            callback_data="vote:believe",
         ),
         InlineKeyboardButton(
-            "Не верю 🤔",
-            callback_data="vote:no"
+            "🤔 Не верю",
+            callback_data="vote:not_believe",
         ),
     ]]
 
-    try:
-        sent_message = await context.bot.send_message(
-            chat_id=CHANNEL_ID,
-            text=question_text,
-            reply_markup=InlineKeyboardMarkup(keyboard)
-        )
+    message = await context.bot.send_message(
+        chat_id=CHANNEL_ID,
+        text=question_text,
+        reply_markup=InlineKeyboardMarkup(keyboard),
+    )
 
-        key = (sent_message.chat.id, sent_message.message_id)
+    poll_id = f"{message.chat.id}:{message.message_id}"
 
-        context.bot_data.setdefault("posts", {})[key] = {
-            "question": context.user_data["question"],
-            "answer": context.user_data["answer"],
-            "explanation": context.user_data["explanation"],
-            "votes": {},
-            "yes_count": 0,
-            "no_count": 0,
-        }
+    polls[poll_id] = {
+        "question": context.user_data["question"],
+        "answer": context.user_data["answer"],
+        "explanation": context.user_data["explanation"],
+        "votes": {},
+    }
 
-        await query.edit_message_text(
-            "🐥 Готово! Вопрос опубликован в канале!"
-        )
-
-    except Exception:
-        logging.exception("Ошибка публикации")
-        await query.edit_message_text(
-            "Не удалось опубликовать вопрос. "
-            "Проверь настройки канала и CHANNEL_ID."
-        )
+    await query.edit_message_text(
+        "✅ Вопрос опубликован в канале!\n\n"
+        "Лерри ждёт голосов участников. 🐥"
+    )
 
     context.user_data.clear()
     return ConversationHandler.END
 
 
-async def handle_vote(
+async def vote(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
     query = update.callback_query
+    message = query.message
 
-    if not query.message:
-        await query.answer("Не удалось определить публикацию.")
+    if message is None:
+        await query.answer("Не удалось определить опрос.")
         return
 
-    key = (query.message.chat.id, query.message.message_id)
-    post = context.bot_data.get("posts", {}).get(key)
+    poll_id = f"{message.chat.id}:{message.message_id}"
+    poll = polls.get(poll_id)
 
-    if not post:
+    if poll is None:
         await query.answer(
-            "Информация об этом вопросе недоступна. "
-            "Возможно, бот перезапускался.",
-            show_alert=True
+            "Данные этого голосования недоступны.",
+            show_alert=True,
         )
         return
+
+    choice = (
+        "Верю"
+        if query.data == "vote:believe"
+        else "Не верю"
+    )
 
     user_id = query.from_user.id
+    poll["votes"][user_id] = choice
 
-    if user_id in post["votes"]:
-        await query.answer(
-            "Ты уже голосовал за этот вопрос! 🐥",
-            show_alert=True
-        )
-        return
+    correct = choice == poll["answer"]
 
-    vote = "yes" if query.data == "vote:yes" else "no"
-    post["votes"][user_id] = vote
+    result = "✅ Ты прав!" if correct else "❌ Не совсем!"
 
-    if vote == "yes":
-        post["yes_count"] += 1
-    else:
-        post["no_count"] += 1
-
-    user_answer = "верю" if vote == "yes" else "не верю"
-
-    if user_answer == post["answer"]:
-        result = "🎉 Правильно! Ты угадал!"
-    else:
-        result = "🙂 На этот раз не угадал!"
-
-    message = (
+    feedback = (
         f"{result}\n\n"
-        f"Правильный ответ: {post['answer'].capitalize()}\n\n"
-        f"{post['explanation']}"
+        f"Правильный ответ: {poll['answer']}.\n\n"
+        f"{poll['explanation']}"
     )
 
-    await query.answer(message[:195], show_alert=True)
+    await query.answer(
+        text=feedback[:195],
+        show_alert=True,
+    )
 
 
-async def show_stats(
+async def stats(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
-    if update.effective_chat.type != "private":
+    if not polls:
         await update.message.reply_text(
-            "🐥 Статистику можно посмотреть в личном чате с Лерри."
+            "Пока нет опубликованных вопросов."
         )
         return
 
-    posts = context.bot_data.get("posts", {})
+    lines = ["📊 Статистика Лерри:\n"]
 
-    if not posts:
-        await update.message.reply_text(
-            "🐥 Пока нет опубликованных вопросов."
+    for number, poll in enumerate(list(polls.values())[-10:], 1):
+        votes = list(poll["votes"].values())
+
+        believe = votes.count("Верю")
+        not_believe = votes.count("Не верю")
+
+        lines.append(
+            f"{number}. {poll['question'][:100]}\n"
+            f"❤️ Верю: {believe}\n"
+            f"🤔 Не верю: {not_believe}\n"
+            f"Всего голосов: {len(votes)}\n"
         )
-        return
 
-    total_yes = sum(p["yes_count"] for p in posts.values())
-    total_no = sum(p["no_count"] for p in posts.values())
-    total_votes = total_yes + total_no
-
-    result = (
-        "🐥 СТАТИСТИКА ЛЕРРИ\n\n"
-        f"Опубликовано вопросов: {len(posts)}\n\n"
-        f"Верю ❤️: {total_yes}\n"
-        f"Не верю 🤔: {total_no}\n\n"
-        f"Всего голосов: {total_votes}"
-    )
-
-    await update.message.reply_text(result)
+    await update.message.reply_text("\n".join(lines))
 
 
 async def cancel(
     update: Update,
-    context: ContextTypes.DEFAULT_TYPE
+    context: ContextTypes.DEFAULT_TYPE,
 ):
     context.user_data.clear()
-    await update.message.reply_text("Создание вопроса отменено.")
+
+    await update.message.reply_text(
+        "Создание вопроса отменено. 🐥"
+    )
     return ConversationHandler.END
 
 
 def main():
     if not TOKEN:
-        raise RuntimeError("Не найден секрет BOT_TOKEN")
+        raise RuntimeError("Не найден BOT_TOKEN")
 
     if not CHANNEL_ID:
-        raise RuntimeError("Не найден секрет CHANNEL_ID")
+        raise RuntimeError("Не найден CHANNEL_ID")
 
     app = Application.builder().token(TOKEN).build()
 
     conversation = ConversationHandler(
-        entry_points=[CommandHandler("new", new_question)],
+        entry_points=[
+            CommandHandler("new", new_question),
+        ],
         states={
             QUESTION: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
-                    get_question
+                    get_question,
                 )
             ],
             ANSWER: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
-                    get_answer
+                    get_answer,
                 )
             ],
             EXPLANATION: [
                 MessageHandler(
                     filters.TEXT & ~filters.COMMAND,
-                    get_explanation
+                    get_explanation,
                 )
             ],
             CONFIRM: [
                 CallbackQueryHandler(
                     confirm_publish,
-                    pattern=r"^confirm:(publish|cancel)$"
+                    pattern=r"^confirm:(publish|cancel)$",
                 )
             ],
         },
-        fallbacks=[CommandHandler("cancel", cancel)],
-        allow_reentry=True,
+        fallbacks=[
+            CommandHandler("cancel", cancel),
+        ],
+        per_message=False,
     )
 
     app.add_handler(CommandHandler("start", start))
-    app.add_handler(CommandHandler("stats", show_stats))
+    app.add_handler(CommandHandler("stats", stats))
     app.add_handler(conversation)
+
     app.add_handler(
         CallbackQueryHandler(
-            handle_vote,
-            pattern=r"^vote:(yes|no)$"
+            vote,
+            pattern=r"^vote:(believe|not_believe)$",
         )
     )
 
     logging.info("Лерри запущен!")
+
     app.run_polling()
 
 
 if __name__ == "__main__":
     main()
+
