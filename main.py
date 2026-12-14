@@ -1,6 +1,8 @@
 
 import os
 import logging
+import json
+import subprocess
 
 from telegram import (
     Update,
@@ -27,8 +29,51 @@ CHANNEL_ID = os.getenv("CHANNEL_ID")
 
 QUESTION, ANSWER, EXPLANATION, CONFIRM = range(4)
 
-# Данные голосований хранятся во время работы бота.
-polls = {}
+
+# Постоянное хранение голосований
+POLLS_FILE = "polls.json"
+
+
+def load_polls():
+    try:
+        with open(POLLS_FILE, "r", encoding="utf-8") as file:
+            return json.load(file)
+    except FileNotFoundError:
+        return {}
+    except (json.JSONDecodeError, OSError):
+        logging.exception("Ошибка загрузки polls.json")
+        return {}
+
+
+def save_polls():
+    try:
+        with open(POLLS_FILE, "w", encoding="utf-8") as file:
+            json.dump(polls, file, ensure_ascii=False, indent=2)
+
+        subprocess.run(["git", "add", POLLS_FILE], check=True)
+
+        diff = subprocess.run(["git", "diff", "--cached", "--quiet"])
+
+        if diff.returncode == 0:
+            return
+
+        if diff.returncode != 1:
+            raise RuntimeError("Ошибка проверки изменений Git")
+
+        subprocess.run(
+            ["git", "commit", "-m", "Save poll data"],
+            check=True,
+        )
+        subprocess.run(["git", "push"], check=True)
+
+        logging.info("Данные голосований сохранены в GitHub")
+
+    except Exception:
+        logging.exception("Не удалось сохранить данные голосований")
+
+
+polls = load_polls()
+
 
 
 async def start(update: Update, context: ContextTypes.DEFAULT_TYPE):
