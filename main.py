@@ -197,7 +197,7 @@ async def confirm_publish(
         "answer": context.user_data["answer"],
         "explanation": context.user_data["explanation"],
         "votes": {},
-    }
+    }    save_polls()
 
     await query.edit_message_text(
         "✅ Вопрос опубликован в канале!\n\n"
@@ -237,7 +237,7 @@ async def vote(
 
     user_id = query.from_user.id
     poll["votes"][user_id] = choice
-
+    save_polls()
     correct = choice == poll["answer"]
 
     result = "✅ Ты прав!" if correct else "❌ Не совсем!"
