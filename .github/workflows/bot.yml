@@ -1,7 +1,11 @@
+
 name: Lerri Bot
 
 on:
   workflow_dispatch:
+
+permissions:
+  contents: write
 
 jobs:
   run-bot:
@@ -10,6 +14,8 @@ jobs:
     steps:
       - name: Download code
         uses: actions/checkout@v4
+        with:
+          persist-credentials: true
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -18,6 +24,11 @@ jobs:
 
       - name: Install libraries
         run: pip install -r requirements.txt
+
+      - name: Configure Git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
       - name: Start Lerri
         env:
