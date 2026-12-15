@@ -156,6 +156,7 @@ async def get_explanation(
     return CONFIRM
 
 
+
 async def confirm_publish(
     update: Update,
     context: ContextTypes.DEFAULT_TYPE,
@@ -190,27 +191,24 @@ async def confirm_publish(
         reply_markup=InlineKeyboardMarkup(keyboard),
     )
 
-    
-poll_id = f"{message.chat.id}:{message.message_id}"
+    poll_id = f"{message.chat.id}:{message.message_id}"
 
-polls[poll_id] = {
-    "question": context.user_data["question"],
-    "answer": context.user_data["answer"],
-    "explanation": context.user_data["explanation"],
-    "votes": {},
-}
+    polls[poll_id] = {
+        "question": context.user_data["question"],
+        "answer": context.user_data["answer"],
+        "explanation": context.user_data["explanation"],
+        "votes": {},
+    }
 
-save_polls()
+    save_polls()
 
-await query.edit_message_text(
-    "Вопрос опубликован в канале!\n\n"
-    "Лерри ждёт голосов участников."
-)
+    await query.edit_message_text(
+        "✅ Вопрос опубликован в канале!\n\n"
+        "Лерри ждёт голосов участников. 🐥"
+    )
 
-context.user_data.clear()
-return ConversationHandler.END
-
-
+    context.user_data.clear()
+    return ConversationHandler.END
 
 async def vote(
     update: Update,
